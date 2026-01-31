@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Motion Chart Visualizer</title>
+
+    <!-- External Dependencies -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5"></script>
+
+    <style>
+        /* ===== STYLES ===== */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        h1 {
+            margin-bottom: 20px;
+            color: #333;
+        }
+
+        .upload-section {
+            margin-bottom: 20px;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .upload-button {
+            background: #4CAF50;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        .upload-button:hover {
+            background: #45a049;
+        }
+
+        .file-info {
+            margin-left: 15px;
+            color: #666;
+        }
+
+        .controls {
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .control-button {
+            background: #2196F3;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .control-button:hover {
+            background: #0b7dda;
+        }
+
+        .control-button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .time-label {
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+            margin-left: 20px;
+        }
+
+        #chart-container {
+            width: 100%;
+            height: 600px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+
+        .legend {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f9f9f9;
+            border-radius: 4px;
+        }
+
+        .legend h3 {
+            margin-bottom: 10px;
+            color: #333;
+        }
+
+        .error-message {
+            color: #d32f2f;
+            padding: 10px;
+            background: #ffebee;
+            border-radius: 4px;
+            margin-bottom: 20px;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Motion Chart Visualizer</h1>
+
+        <!-- Error Display -->
+        <div id="error-message" class="error-message"></div>
+
+        <!-- Upload Section -->
+        <div class="upload-section">
+            <input type="file" id="csv-file-input" class="file-input" accept=".csv">
+            <button class="upload-button" onclick="App.handleUploadClick()">
+                📁 Upload CSV File
+            </button>
+            <span id="file-info" class="file-info"></span>
+        </div>
+
+        <!-- Controls -->
+        <div class="controls">
+            <button id="play-button" class="control-button" onclick="App.handlePlay()" disabled>
+                ▶️ Play
+            </button>
+            <button id="pause-button" class="control-button" onclick="App.handlePause()" disabled>
+                ⏸ Pause
+            </button>
+            <button id="restart-button" class="control-button" onclick="App.handleRestart()" disabled>
+                ⏮ Restart
+            </button>
+            <span id="time-label" class="time-label"></span>
+        </div>
+
+        <!-- Chart Container -->
+        <div id="chart-container"></div>
+
+        <!-- Legend -->
+        <div id="legend" class="legend" style="display: none;">
+            <h3>Legend</h3>
+            <div id="legend-content"></div>
+        </div>
+    </div>
+
+    <script>
+        // ===== CONFIGURATION =====
+        const CONFIG = {
+            TRANSITION_DURATION: 1000, // 1 second per time period
+            BUBBLE_SIZE_RANGE: [10, 50],
+            CHART_MARGIN: { top: 40, right: 20, bottom: 60, left: 80 },
+            CHART_WIDTH: 1000,
+            CHART_HEIGHT: 600
+        };
+
+        // ===== MODULE: CSVParser =====
+        const CSVParser = {
+            /**
+             * Parse CSV text into motion chart data structure
+             * Expected format: Entity,Time,Metric1,Metric2,Metric3,Metric4
+             */
+            parse(csvText) {
+                return new Promise((resolve, reject) => {
+                    Papa.parse(csvText, {
+                        header: true,
+                        dynamicTyping: true,
+                        skipEmptyLines: true,
+                        complete: (results) => {
+                            try {
+                                const transformed = this.transformData(results.data);
+                                resolve(transformed);
+                            } catch (error) {
+                                reject(error);
+                            }
+                        },
+                        error: (error) => {
+                            reject(new Error(`CSV parsing failed: ${error.message}`));
+                        }
+                    });
+                });
+            },
+
+            /**
+             * Validate CSV has required columns
+             */
+            validate(data) {
+                if (!data || data.length === 0) {
+                    throw new Error('CSV file is empty');
+                }
+
+                const firstRow = data[0];
+                const requiredColumns = ['Entity', 'Time', 'Metric1', 'Metric2', 'Metric3', 'Metric4'];
+                const missingColumns = requiredColumns.filter(col => !(col in firstRow));
+
+                if (missingColumns.length > 0) {
+                    throw new Error(`Missing required columns: ${missingColumns.join(', ')}`);
+                }
+
+                return true;
+            },
+
+            /**
+             * Transform parsed CSV into nested data structure
+             */
+            transformData(rawData) {
+                this.validate(rawData);
+
+                // Extract unique entities and time periods
+                const entities = [...new Set(rawData.map(row => row.Entity))];
+                const timePeriods = [...new Set(rawData.map(row => row.Time))].sort();
+
+                // Group data by time period
+                const dataByTime = {};
+                timePeriods.forEach(time => {
+                    dataByTime[time] = rawData
+                        .filter(row => row.Time === time)
+                        .map(row => ({
+                            entity: row.Entity,
+                            x: row.Metric1,
+                            y: row.Metric2,
+                            size: row.Metric3,
+                            color: row.Metric4
+                        }));
+                });
+
+                return {
+                    entities,
+                    timePeriods,
+                    metrics: {
+                        metric1: { name: 'Metric1', unit: '' },
+                        metric2: { name: 'Metric2', unit: '' },
+                        metric3: { name: 'Metric3', unit: '' },
+                        metric4: { name: 'Metric4', unit: '' }
+                    },
+                    dataByTime
+                };
+            }
+        };
+
+        // ===== MODULE: BubbleChart =====
+        const BubbleChart = {
+            svg: null,
+            xScale: null,
+            yScale: null,
+            sizeScale: null,
+            colorScale: null,
+            data: null,
+
+            /**
+             * Initialize chart with data
+             */
+            init(containerId, data) {
+                this.data = data;
+
+                // Create SVG
+                const container = d3.select(`#${containerId}`);
+                const width = CONFIG.CHART_WIDTH;
+                const height = CONFIG.CHART_HEIGHT;
+
+                this.svg = container.append('svg')
+                    .attr('width', width)
+                    .attr('height', height);
+
+                // Create scales
+                this.createScales();
+
+                // Create axes
+                this.createAxes();
+
+                // Render initial frame (first time period)
+                this.renderBubbles(data.timePeriods[0]);
+            },
+
+            /**
+             * Create D3 scales for X, Y, Size, Color
+             */
+            createScales() {
+                // Get all data points for domain calculation
+                const allData = Object.values(this.data.dataByTime).flat();
+
+                // X scale
+                const xExtent = d3.extent(allData, d => d.x);
+                this.xScale = d3.scaleLinear()
+                    .domain(xExtent)
+                    .range([CONFIG.CHART_MARGIN.left, CONFIG.CHART_WIDTH - CONFIG.CHART_MARGIN.right])
+                    .nice();
+
+                // Y scale
+                const yExtent = d3.extent(allData, d => d.y);
+                this.yScale = d3.scaleLinear()
+                    .domain(yExtent)
+                    .range([CONFIG.CHART_HEIGHT - CONFIG.CHART_MARGIN.bottom, CONFIG.CHART_MARGIN.top])
+                    .nice();
+
+                // Size scale
+                const sizeExtent = d3.extent(allData, d => d.size);
+                this.sizeScale = d3.scaleSqrt()
+                    .domain(sizeExtent)
+                    .range(CONFIG.BUBBLE_SIZE_RANGE);
+
+                // Color scale (Red-Yellow-Green)
+                const colorExtent = d3.extent(allData, d => d.color);
+                this.colorScale = d3.scaleSequential(d3.interpolateRdYlGn)
+                    .domain(colorExtent.reverse()); // Reverse: green=high, red=low
+            },
+
+            /**
+             * Create X and Y axes
+             */
+            createAxes() {
+                // X axis
+                this.svg.append('g')
+                    .attr('class', 'x-axis')
+                    .attr('transform', `translate(0,${CONFIG.CHART_HEIGHT - CONFIG.CHART_MARGIN.bottom})`)
+                    .call(d3.axisBottom(this.xScale));
+
+                // Y axis
+                this.svg.append('g')
+                    .attr('class', 'y-axis')
+                    .attr('transform', `translate(${CONFIG.CHART_MARGIN.left},0)`)
+                    .call(d3.axisLeft(this.yScale));
+
+                // Axis labels
+                this.svg.append('text')
+                    .attr('class', 'x-label')
+                    .attr('x', CONFIG.CHART_WIDTH / 2)
+                    .attr('y', CONFIG.CHART_HEIGHT - 10)
+                    .attr('text-anchor', 'middle')
+                    .text(this.data.metrics.metric1.name);
+
+                this.svg.append('text')
+                    .attr('class', 'y-label')
+                    .attr('transform', 'rotate(-90)')
+                    .attr('x', -CONFIG.CHART_HEIGHT / 2)
+                    .attr('y', 20)
+                    .attr('text-anchor', 'middle')
+                    .text(this.data.metrics.metric2.name);
+            },
+
+            /**
+             * Render bubbles for a specific time period
+             */
+            renderBubbles(timePeriod) {
+                const data = this.data.dataByTime[timePeriod];
+
+                // D3 data join
+                const bubbles = this.svg.selectAll('circle.bubble')
+                    .data(data, d => d.entity); // Key function for object constancy
+
+                // Enter new bubbles
+                bubbles.enter()
+                    .append('circle')
+                    .attr('class', 'bubble')
+                    .attr('cx', d => this.xScale(d.x))
+                    .attr('cy', d => this.yScale(d.y))
+                    .attr('r', 0)
+                    .attr('fill', d => this.colorScale(d.color))
+                    .attr('opacity', 0.7)
+                    .attr('stroke', '#333')
+                    .attr('stroke-width', 1)
+                    .merge(bubbles)
+                    .transition()
+                    .duration(CONFIG.TRANSITION_DURATION)
+                    .attr('cx', d => this.xScale(d.x))
+                    .attr('cy', d => this.yScale(d.y))
+                    .attr('r', d => this.sizeScale(d.size))
+                    .attr('fill', d => this.colorScale(d.color));
+
+                // Remove old bubbles
+                bubbles.exit()
+                    .transition()
+                    .duration(CONFIG.TRANSITION_DURATION)
+                    .attr('r', 0)
+                    .remove();
+
+                // Add/update labels
+                const labels = this.svg.selectAll('text.bubble-label')
+                    .data(data, d => d.entity);
+
+                labels.enter()
+                    .append('text')
+                    .attr('class', 'bubble-label')
+                    .attr('x', d => this.xScale(d.x))
+                    .attr('y', d => this.yScale(d.y))
+                    .attr('text-anchor', 'middle')
+                    .attr('dy', '0.3em')
+                    .attr('font-size', '12px')
+                    .attr('font-weight', 'bold')
+                    .attr('fill', '#333')
+                    .text(d => d.entity)
+                    .merge(labels)
+                    .transition()
+                    .duration(CONFIG.TRANSITION_DURATION)
+                    .attr('x', d => this.xScale(d.x))
+                    .attr('y', d => this.yScale(d.y));
+
+                labels.exit().remove();
+            },
+
+            /**
+             * Transition to a specific time period
+             */
+            transitionTo(timePeriod) {
+                this.renderBubbles(timePeriod);
+            }
+        };
+
+        // ===== MODULE: AnimationController =====
+        const AnimationController = {
+            bubbleChart: null,
+            timePeriods: [],
+            currentIndex: 0,
+            isPlaying: false,
+            intervalId: null,
+
+            /**
+             * Initialize controller
+             */
+            init(bubbleChart, timePeriods) {
+                this.bubbleChart = bubbleChart;
+                this.timePeriods = timePeriods;
+                this.currentIndex = 0;
+            },
+
+            /**
+             * Start animation
+             */
+            play() {
+                if (this.isPlaying) return;
+
+                this.isPlaying = true;
+                this.animate();
+            },
+
+            /**
+             * Animation loop
+             */
+            animate() {
+                if (!this.isPlaying) return;
+
+                if (this.currentIndex >= this.timePeriods.length) {
+                    this.pause();
+                    return;
+                }
+
+                const currentTime = this.timePeriods[this.currentIndex];
+                this.bubbleChart.transitionTo(currentTime);
+                App.updateTimeLabel(currentTime);
+
+                this.currentIndex++;
+
+                setTimeout(() => {
+                    this.animate();
+                }, CONFIG.TRANSITION_DURATION);
+            },
+
+            /**
+             * Pause animation
+             */
+            pause() {
+                this.isPlaying = false;
+            },
+
+            /**
+             * Restart animation
+             */
+            restart() {
+                this.pause();
+                this.currentIndex = 0;
+                const firstTime = this.timePeriods[0];
+                this.bubbleChart.transitionTo(firstTime);
+                App.updateTimeLabel(firstTime);
+            }
+        };
+
+        // ===== MODULE: Main App =====
+        const App = {
+            data: null,
+
+            /**
+             * Handle upload button click
+             */
+            handleUploadClick() {
+                document.getElementById('csv-file-input').click();
+            },
+
+            /**
+             * Handle file selection
+             */
+            async handleFileSelect(event) {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                try {
+                    // Show file info
+                    document.getElementById('file-info').textContent = `Loaded: ${file.name}`;
+                    this.hideError();
+
+                    // Read file
+                    const text = await file.text();
+
+                    // Parse CSV
+                    this.data = await CSVParser.parse(text);
+                    console.log('Parsed data:', this.data);
+
+                    // Initialize chart
+                    document.getElementById('chart-container').innerHTML = '';
+                    BubbleChart.init('chart-container', this.data);
+
+                    // Initialize animation controller
+                    AnimationController.init(BubbleChart, this.data.timePeriods);
+
+                    // Enable controls
+                    this.enableControls();
+
+                    // Update time label
+                    this.updateTimeLabel(this.data.timePeriods[0]);
+
+                } catch (error) {
+                    this.showError(error.message);
+                    console.error('Error:', error);
+                }
+            },
+
+            /**
+             * Handle play button
+             */
+            handlePlay() {
+                AnimationController.play();
+                document.getElementById('play-button').disabled = true;
+                document.getElementById('pause-button').disabled = false;
+            },
+
+            /**
+             * Handle pause button
+             */
+            handlePause() {
+                AnimationController.pause();
+                document.getElementById('play-button').disabled = false;
+                document.getElementById('pause-button').disabled = true;
+            },
+
+            /**
+             * Handle restart button
+             */
+            handleRestart() {
+                AnimationController.restart();
+                document.getElementById('play-button').disabled = false;
+                document.getElementById('pause-button').disabled = true;
+            },
+
+            /**
+             * Enable control buttons
+             */
+            enableControls() {
+                document.getElementById('play-button').disabled = false;
+                document.getElementById('pause-button').disabled = true;
+                document.getElementById('restart-button').disabled = false;
+            },
+
+            /**
+             * Update time label
+             */
+            updateTimeLabel(time) {
+                document.getElementById('time-label').textContent = `Current Period: ${time}`;
+            },
+
+            /**
+             * Show error message
+             */
+            showError(message) {
+                const errorDiv = document.getElementById('error-message');
+                errorDiv.textContent = `Error: ${message}`;
+                errorDiv.style.display = 'block';
+            },
+
+            /**
+             * Hide error message
+             */
+            hideError() {
+                document.getElementById('error-message').style.display = 'none';
+            }
+        };
+
+        // ===== INITIALIZATION =====
+        document.addEventListener('DOMContentLoaded', () => {
+            // Attach file input handler
+            document.getElementById('csv-file-input').addEventListener('change', (e) => {
+                App.handleFileSelect(e);
+            });
+
+            // Keyboard shortcuts
+            document.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    if (AnimationController.isPlaying) {
+                        App.handlePause();
+                    } else {
+                        App.handlePlay();
+                    }
+                } else if (e.code === 'KeyR') {
+                    App.handleRestart();
+                }
+            });
+        });
+    </script>
+</body>
+</html>

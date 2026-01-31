@@ -1,0 +1,1221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Motion Chart Visualizer</title>
+
+    <!-- External Dependencies with SRI Integrity Hashes -->
+    <script src="https://d3js.org/d3.v7.min.js"
+            integrity="sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i"
+            crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"
+            integrity="sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs"
+            crossorigin="anonymous"></script>
+
+    <style>
+        /* ===== GAPMINDER-INSPIRED STYLES ===== */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a1a;
+            color: #333;
+            overflow-x: hidden;
+        }
+
+        /* Header */
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 20px 40px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        }
+
+        .header h1 {
+            color: white;
+            font-size: 28px;
+            font-weight: 600;
+            margin: 0;
+        }
+
+        .header .subtitle {
+            color: rgba(255,255,255,0.9);
+            font-size: 14px;
+            margin-top: 5px;
+        }
+
+        /* Main Container */
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+            background: #f8f9fa;
+            min-height: 100vh;
+        }
+
+        /* Upload Section (Minimal, top-right) */
+        .upload-section {
+            position: absolute;
+            top: 85px;
+            right: 40px;
+            z-index: 100;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .upload-button {
+            background: rgba(255,255,255,0.95);
+            color: #667eea;
+            padding: 10px 20px;
+            border: 2px solid #667eea;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        .upload-button:hover {
+            background: #667eea;
+            color: white;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102,126,234,0.3);
+        }
+
+        .file-info {
+            display: none; /* Hidden in Gapminder style */
+        }
+
+        /* Chart Area */
+        .chart-wrapper {
+            position: relative;
+            background: white;
+            margin: 20px 40px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+            padding: 30px;
+        }
+
+        /* Large Time Display (Gapminder-style watermark) */
+        .time-display-large {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 180px;
+            font-weight: 900;
+            color: rgba(0,0,0,0.05);
+            pointer-events: none;
+            z-index: 1;
+            font-family: 'Arial Black', sans-serif;
+            letter-spacing: -8px;
+        }
+
+        #chart-container {
+            width: 100%;
+            height: 650px;
+            position: relative;
+            z-index: 2;
+        }
+
+        /* Controls (Bottom Timeline Style) */
+        .controls-wrapper {
+            background: white;
+            margin: 0 40px 20px;
+            padding: 25px 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+        }
+
+        .controls {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        /* Play Button (Large, circular, Gapminder-style) */
+        .control-button {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            border: none;
+            cursor: pointer;
+            font-size: 18px;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        }
+
+        #play-button {
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+        }
+
+        #play-button:hover:not(:disabled) {
+            transform: scale(1.1);
+            box-shadow: 0 4px 16px rgba(245,87,108,0.4);
+        }
+
+        #pause-button {
+            background: linear-gradient(135deg, #fa709a 0%, #fee140 100%);
+            color: white;
+        }
+
+        #pause-button:hover:not(:disabled) {
+            transform: scale(1.1);
+            box-shadow: 0 4px 16px rgba(250,112,154,0.4);
+        }
+
+        #restart-button {
+            background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+            color: white;
+            width: 45px;
+            height: 45px;
+            font-size: 16px;
+        }
+
+        #restart-button:hover:not(:disabled) {
+            transform: scale(1.05);
+            box-shadow: 0 4px 16px rgba(79,172,254,0.4);
+        }
+
+        .control-button:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+            transform: none !important;
+        }
+
+        /* Time Label */
+        .time-label {
+            font-size: 22px;
+            font-weight: 700;
+            color: #667eea;
+            margin-left: 15px;
+            padding: 8px 20px;
+            background: linear-gradient(135deg, rgba(102,126,234,0.1), rgba(118,75,162,0.1));
+            border-radius: 20px;
+            min-width: 150px;
+            text-align: center;
+        }
+
+        /* Legend (Sidebar-style) */
+        .legend {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+            background: rgba(255,255,255,0.95);
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+            max-width: 280px;
+            z-index: 10;
+            backdrop-filter: blur(10px);
+        }
+
+        .legend h3 {
+            font-size: 16px;
+            font-weight: 700;
+            color: #667eea;
+            margin-bottom: 15px;
+            border-bottom: 2px solid #667eea;
+            padding-bottom: 8px;
+        }
+
+        .legend-section {
+            margin-bottom: 15px;
+        }
+
+        .legend-section h4 {
+            font-size: 12px;
+            color: #999;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-weight: 600;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            margin-bottom: 8px;
+            font-size: 13px;
+            color: #555;
+        }
+
+        .legend-color-box {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            margin-right: 10px;
+            border: 2px solid #333;
+            flex-shrink: 0;
+        }
+
+        .legend-gradient {
+            height: 18px;
+            width: 100%;
+            border-radius: 4px;
+            margin-bottom: 5px;
+        }
+
+        .legend-gradient-labels {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: #666;
+            width: 200px;
+        }
+
+        .error-message {
+            color: #d32f2f;
+            padding: 15px 20px;
+            background: #ffebee;
+            border-radius: 8px;
+            margin: 20px 40px;
+            display: none;
+            border-left: 4px solid #d32f2f;
+            box-shadow: 0 2px 8px rgba(211,47,47,0.1);
+        }
+
+        /* Keyboard Shortcuts Info */
+        .shortcuts-info {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(255,255,255,0.95);
+            padding: 12px 18px;
+            border-radius: 8px;
+            font-size: 11px;
+            color: #666;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.1);
+            z-index: 50;
+            backdrop-filter: blur(10px);
+        }
+
+        .shortcuts-info strong {
+            color: #667eea;
+        }
+    </style>
+</head>
+<body>
+    <!-- Header -->
+    <div class="header">
+        <h1>🌍 Motion Chart Visualizer</h1>
+        <div class="subtitle">100 Years of Global Development (1920-2020) • Gapminder-Style Visualization</div>
+    </div>
+
+    <div class="container">
+        <!-- Error Display -->
+        <div id="error-message" class="error-message" role="alert" aria-live="assertive"></div>
+
+        <!-- Upload Section (Top Right) -->
+        <div class="upload-section">
+            <input type="file" id="csv-file-input" class="file-input" accept=".csv">
+            <button class="upload-button" onclick="App.handleUploadClick()">
+                📊 Upload Your Data
+            </button>
+            <span id="file-info" class="file-info"></span>
+        </div>
+
+        <!-- Chart Area with Large Time Display -->
+        <div class="chart-wrapper">
+            <div id="time-display-large" class="time-display-large">1920</div>
+            <div id="chart-container"></div>
+
+            <!-- Legend (Overlay on Chart) -->
+            <div id="legend" class="legend" style="display: none;">
+                <h3>📊 Chart Guide</h3>
+                <div id="legend-content"></div>
+            </div>
+        </div>
+
+        <!-- Controls (Bottom Timeline) -->
+        <div class="controls-wrapper">
+            <div class="controls">
+                <button id="play-button" class="control-button" onclick="App.handlePlay()" disabled aria-label="Play animation">
+                    ▶
+                </button>
+                <button id="pause-button" class="control-button" onclick="App.handlePause()" disabled aria-label="Pause animation">
+                    ⏸
+                </button>
+                <button id="restart-button" class="control-button" onclick="App.handleRestart()" disabled aria-label="Restart animation">
+                    ↻
+                </button>
+                <span id="time-label" class="time-label">1920</span>
+            </div>
+        </div>
+
+        <!-- Keyboard Shortcuts Info -->
+        <div class="shortcuts-info">
+            <strong>Keyboard:</strong> Space = Play/Pause • R = Restart
+        </div>
+    </div>
+
+    <script>
+        // ===== CONFIGURATION =====
+        const CONFIG = {
+            DEBUG: false, // Set to true for development (enables console logging)
+            TRANSITION_DURATION: 750, // 1.5 seconds per time period (smoother animation)
+            INTER_FRAME_DELAY: 0, // 300ms pause between time periods for better pacing
+            BUBBLE_SIZE_RANGE: [10, 50],
+            CHART_MARGIN: { top: 40, right: 20, bottom: 60, left: 80 },
+            CHART_WIDTH: 1000,
+            CHART_HEIGHT: 600,
+            LOAD_DEFAULT_DATA: true // Set to false to disable auto-load of demo data
+        };
+
+        // ===== DEFAULT DEMO DATA (Gapminder-style, 100 years: 1920-2020) =====
+        const DEFAULT_GAPMINDER_DATA = `Entity,Time,Metric1,Metric2,Metric3,Metric4
+USA,1920,6500,54.1,106000000,48
+USA,1925,7800,56.4,115000000,52
+USA,1930,6400,59.7,123000000,50
+USA,1935,5800,61.7,127000000,48
+USA,1940,8200,62.9,132000000,55
+USA,1945,11500,65.9,140000000,62
+USA,1950,13800,68.2,152000000,68
+USA,1955,16200,69.6,165000000,72
+USA,1960,18500,69.7,180000000,75
+USA,1965,21800,70.2,194000000,78
+USA,1970,24300,70.8,205000000,80
+USA,1975,26800,72.6,216000000,82
+USA,1980,29500,73.7,227000000,84
+USA,1985,33200,74.7,238000000,86
+USA,1990,36800,75.4,250000000,88
+USA,1995,39500,75.8,266000000,89
+USA,2000,36300,76.8,282000000,90
+USA,2005,42500,77.4,295000000,91
+USA,2010,48300,78.5,309000000,92
+USA,2015,52800,78.7,320000000,93
+USA,2020,54500,77.8,331000000,92
+China,1920,550,32.0,472000000,18
+China,1925,580,33.5,487000000,19
+China,1930,610,34.8,502000000,20
+China,1935,580,35.2,517000000,19
+China,1940,520,35.0,532000000,18
+China,1945,480,36.5,541000000,17
+China,1950,450,44.0,554000000,20
+China,1955,575,50.5,609000000,24
+China,1960,780,44.6,667000000,28
+China,1965,850,58.4,715000000,30
+China,1970,620,63.2,818000000,28
+China,1975,710,65.5,916000000,30
+China,1980,875,67.8,981000000,33
+China,1985,1120,68.6,1051000000,36
+China,1990,1420,69.3,1135000000,40
+China,1995,1860,70.2,1205000000,43
+China,2000,2340,71.4,1270000000,45
+China,2005,4100,73.5,1300000000,55
+China,2010,7600,75.2,1338000000,65
+China,2015,12500,76.0,1371000000,75
+China,2020,15300,77.4,1411000000,80
+India,1920,620,26.9,251000000,15
+India,1925,650,28.1,270000000,16
+India,1930,680,31.4,289000000,17
+India,1935,670,32.1,308000000,17
+India,1940,650,31.7,319000000,16
+India,1945,620,32.4,340000000,16
+India,1950,590,35.7,376000000,18
+India,1955,640,39.4,409000000,20
+India,1960,720,43.6,450000000,22
+India,1965,780,46.4,499000000,24
+India,1970,850,49.7,555000000,26
+India,1975,890,53.7,623000000,28
+India,1980,950,56.3,698000000,30
+India,1985,1050,58.4,781000000,32
+India,1990,1180,59.7,873000000,34
+India,1995,1420,61.2,960000000,36
+India,2000,1670,62.5,1056000000,35
+India,2005,2240,64.1,1145000000,40
+India,2010,3390,66.8,1234000000,48
+India,2015,5350,68.0,1310000000,55
+India,2020,6100,69.7,1380000000,58
+Germany,1920,4200,56.9,62000000,52
+Germany,1925,5800,59.5,63000000,58
+Germany,1930,6400,62.4,65000000,60
+Germany,1935,7200,65.5,67000000,62
+Germany,1940,6800,65.0,69000000,60
+Germany,1945,2800,64.0,65000000,45
+Germany,1950,5400,67.5,68000000,58
+Germany,1955,9200,69.6,70000000,68
+Germany,1960,13500,70.6,73000000,75
+Germany,1965,16800,71.0,76000000,80
+Germany,1970,19200,71.0,78000000,82
+Germany,1975,21400,72.5,78000000,84
+Germany,1980,24800,73.8,78000000,86
+Germany,1985,26500,75.1,77000000,87
+Germany,1990,29200,76.1,79000000,88
+Germany,1995,31500,77.2,81000000,89
+Germany,2000,30800,78.3,82000000,88
+Germany,2005,34200,79.4,82400000,89
+Germany,2010,40300,80.2,81700000,90
+Germany,2015,45100,80.7,81700000,91
+Germany,2020,47600,81.1,83200000,92
+Brazil,1920,1450,42.7,27500000,32
+Brazil,1925,1580,44.2,31000000,34
+Brazil,1930,1720,45.5,35000000,36
+Brazil,1935,1850,46.7,39000000,38
+Brazil,1940,1950,47.5,41000000,40
+Brazil,1945,2050,48.4,46000000,42
+Brazil,1950,2380,50.9,54000000,44
+Brazil,1955,2850,54.6,62000000,46
+Brazil,1960,3420,57.6,72000000,48
+Brazil,1965,3850,59.5,85000000,50
+Brazil,1970,4580,61.5,96000000,52
+Brazil,1975,5680,63.5,108000000,54
+Brazil,1980,7180,64.7,121000000,56
+Brazil,1985,6850,65.3,135000000,55
+Brazil,1990,6420,66.6,149000000,54
+Brazil,1995,7050,68.5,162000000,58
+Brazil,2000,7350,70.5,175000000,60
+Brazil,2005,8630,71.7,186000000,62
+Brazil,2010,11200,73.5,195000000,65
+Brazil,2015,11800,74.5,204000000,66
+Brazil,2020,10900,75.9,212000000,64
+Nigeria,1920,780,26.2,18500000,12
+Nigeria,1925,820,27.8,20000000,13
+Nigeria,1930,860,29.5,21500000,14
+Nigeria,1935,890,30.8,23000000,15
+Nigeria,1940,910,31.5,25000000,16
+Nigeria,1945,920,32.1,27000000,16
+Nigeria,1950,950,36.2,30000000,17
+Nigeria,1955,980,39.2,34000000,18
+Nigeria,1960,1020,41.7,40000000,19
+Nigeria,1965,1080,43.3,47000000,20
+Nigeria,1970,1240,43.5,56000000,21
+Nigeria,1975,1420,44.5,66000000,22
+Nigeria,1980,1350,45.8,73000000,22
+Nigeria,1985,1180,46.5,81000000,21
+Nigeria,1990,1050,46.4,95000000,20
+Nigeria,1995,1120,46.0,108000000,22
+Nigeria,2000,1400,46.3,123000000,25
+Nigeria,2005,2000,47.7,140000000,30
+Nigeria,2010,2640,51.6,159000000,35
+Nigeria,2015,2950,53.4,181000000,38
+Nigeria,2020,2230,54.7,206000000,36
+Japan,1920,2180,44.8,56000000,42
+Japan,1925,2650,46.5,59000000,45
+Japan,1930,2850,47.6,64000000,48
+Japan,1935,3180,48.7,69000000,50
+Japan,1940,3650,49.6,72000000,52
+Japan,1945,1850,50.1,72000000,38
+Japan,1950,2850,63.9,83000000,48
+Japan,1955,4580,67.8,90000000,56
+Japan,1960,7250,70.2,94000000,64
+Japan,1965,11200,71.4,99000000,72
+Japan,1970,17800,72.0,104000000,78
+Japan,1975,21500,75.5,112000000,82
+Japan,1980,25800,77.1,117000000,85
+Japan,1985,30200,78.7,121000000,88
+Japan,1990,35800,79.4,124000000,90
+Japan,1995,38200,80.3,125000000,91
+Japan,2000,38500,81.2,126900000,92
+Japan,2005,40300,82.1,127800000,93
+Japan,2010,43100,82.8,128100000,94
+Japan,2015,41300,83.8,127100000,94
+Japan,2020,42900,84.6,125800000,95
+Indonesia,1920,1180,32.5,49000000,22
+Indonesia,1925,1240,34.1,52000000,23
+Indonesia,1930,1310,35.8,55000000,24
+Indonesia,1935,1350,37.2,58000000,25
+Indonesia,1940,1380,38.1,61000000,26
+Indonesia,1945,1200,38.5,66000000,24
+Indonesia,1950,1420,42.7,73000000,28
+Indonesia,1955,1580,46.9,82000000,30
+Indonesia,1960,1750,49.2,92000000,32
+Indonesia,1965,1520,49.9,104000000,30
+Indonesia,1970,1680,53.3,115000000,32
+Indonesia,1975,1950,57.6,129000000,35
+Indonesia,1980,2280,59.6,146000000,38
+Indonesia,1985,2520,62.2,162000000,40
+Indonesia,1990,2850,64.2,178000000,42
+Indonesia,1995,3450,66.5,194000000,44
+Indonesia,2000,3070,66.2,211000000,42
+Indonesia,2005,4140,67.5,226000000,46
+Indonesia,2010,6270,69.0,241000000,52
+Indonesia,2015,9260,70.1,258000000,60
+Indonesia,2020,10700,71.7,273000000,64`;
+
+        /**
+         * Metric descriptions for Gapminder demo data:
+         * Metric1 (X-axis): GDP per capita (PPP, constant 2011 international $)
+         * Metric2 (Y-axis): Life expectancy at birth (years)
+         * Metric3 (Bubble size): Population (total)
+         * Metric4 (Bubble color): Development index (0-100, where higher = more developed)
+         */
+
+        // ===== MODULE: CSVParser =====
+        const CSVParser = {
+            /**
+             * Parse CSV text into motion chart data structure
+             * Expected format: Entity,Time,Metric1,Metric2,Metric3,Metric4
+             */
+            parse(csvText) {
+                return new Promise((resolve, reject) => {
+                    Papa.parse(csvText, {
+                        header: true,
+                        dynamicTyping: true,
+                        skipEmptyLines: true,
+                        complete: (results) => {
+                            try {
+                                const transformed = this.transformData(results.data);
+                                resolve(transformed);
+                            } catch (error) {
+                                reject(error);
+                            }
+                        },
+                        error: (error) => {
+                            reject(new Error(`CSV parsing failed: ${error.message}`));
+                        }
+                    });
+                });
+            },
+
+            /**
+             * Validate CSV has required columns
+             */
+            validate(data) {
+                if (!data || data.length === 0) {
+                    throw new Error('CSV file is empty');
+                }
+
+                const firstRow = data[0];
+                const requiredColumns = ['Entity', 'Time', 'Metric1', 'Metric2', 'Metric3', 'Metric4'];
+                const missingColumns = requiredColumns.filter(col => !(col in firstRow));
+
+                if (missingColumns.length > 0) {
+                    throw new Error(`Missing required columns: ${missingColumns.join(', ')}`);
+                }
+
+                return true;
+            },
+
+            /**
+             * Transform parsed CSV into nested data structure
+             */
+            transformData(rawData) {
+                this.validate(rawData);
+
+                // Extract unique entities and time periods
+                const entities = [...new Set(rawData.map(row => row.Entity))];
+                const timePeriods = [...new Set(rawData.map(row => row.Time))].sort();
+
+                // Group data by time period
+                const dataByTime = {};
+                timePeriods.forEach(time => {
+                    dataByTime[time] = rawData
+                        .filter(row => row.Time === time)
+                        .map(row => ({
+                            entity: row.Entity,
+                            x: row.Metric1,
+                            y: row.Metric2,
+                            size: row.Metric3,
+                            color: row.Metric4
+                        }));
+                });
+
+                // Validate: Each entity must have data for all time periods
+                entities.forEach(entity => {
+                    const entityData = rawData.filter(row => row.Entity === entity);
+                    const entityPeriods = new Set(entityData.map(row => row.Time));
+
+                    const missingPeriods = timePeriods.filter(tp => !entityPeriods.has(tp));
+                    if (missingPeriods.length > 0) {
+                        throw new Error(
+                            `Entity "${entity}" is missing data for time periods: ${missingPeriods.join(', ')}. ` +
+                            `Each entity must have data for all ${timePeriods.length} time periods.`
+                        );
+                    }
+                });
+
+                // Validate: Metric3 (size) must be positive (cannot have negative bubble radius)
+                rawData.forEach((row, index) => {
+                    if (row.Metric3 < 0) {
+                        throw new Error(
+                            `Invalid data at row ${index + 2}: Entity "${row.Entity}" at time "${row.Time}" ` +
+                            `has negative size value (${row.Metric3}). Bubble size (Metric3) must be positive.`
+                        );
+                    }
+                });
+
+                return {
+                    entities,
+                    timePeriods,
+                    metrics: {
+                        metric1: { name: 'Metric1', unit: '' },
+                        metric2: { name: 'Metric2', unit: '' },
+                        metric3: { name: 'Metric3', unit: '' },
+                        metric4: { name: 'Metric4', unit: '' }
+                    },
+                    dataByTime
+                };
+            }
+        };
+
+        // ===== MODULE: BubbleChart =====
+        const BubbleChart = {
+            svg: null,
+            xScale: null,
+            yScale: null,
+            sizeScale: null,
+            colorScale: null,
+            data: null,
+
+            /**
+             * Initialize chart with data
+             */
+            init(containerId, data) {
+                this.data = data;
+
+                // Create SVG
+                const container = d3.select(`#${containerId}`);
+                const width = CONFIG.CHART_WIDTH;
+                const height = CONFIG.CHART_HEIGHT;
+
+                this.svg = container.append('svg')
+                    .attr('width', width)
+                    .attr('height', height);
+
+                // Create scales
+                this.createScales();
+
+                // Create axes
+                this.createAxes();
+
+                // Render initial frame (first time period)
+                this.renderBubbles(data.timePeriods[0]);
+            },
+
+            /**
+             * Create D3 scales for X, Y, Size, Color
+             */
+            createScales() {
+                // Get all data points for domain calculation
+                const allData = Object.values(this.data.dataByTime).flat();
+
+                // X scale
+                const xExtent = d3.extent(allData, d => d.x);
+                this.xScale = d3.scaleLinear()
+                    .domain(xExtent)
+                    .range([CONFIG.CHART_MARGIN.left, CONFIG.CHART_WIDTH - CONFIG.CHART_MARGIN.right])
+                    .nice();
+
+                // Y scale
+                const yExtent = d3.extent(allData, d => d.y);
+                this.yScale = d3.scaleLinear()
+                    .domain(yExtent)
+                    .range([CONFIG.CHART_HEIGHT - CONFIG.CHART_MARGIN.bottom, CONFIG.CHART_MARGIN.top])
+                    .nice();
+
+                // Size scale
+                const sizeExtent = d3.extent(allData, d => d.size);
+                this.sizeScale = d3.scaleSqrt()
+                    .domain(sizeExtent)
+                    .range(CONFIG.BUBBLE_SIZE_RANGE);
+
+                // Color scale (Red-Yellow-Green)
+                const colorExtent = d3.extent(allData, d => d.color);
+                this.colorScale = d3.scaleSequential(d3.interpolateRdYlGn)
+                    .domain(colorExtent.reverse()); // Reverse: green=high, red=low
+            },
+
+            /**
+             * Create X and Y axes
+             */
+            createAxes() {
+                // X axis
+                this.svg.append('g')
+                    .attr('class', 'x-axis')
+                    .attr('transform', `translate(0,${CONFIG.CHART_HEIGHT - CONFIG.CHART_MARGIN.bottom})`)
+                    .call(d3.axisBottom(this.xScale));
+
+                // Y axis
+                this.svg.append('g')
+                    .attr('class', 'y-axis')
+                    .attr('transform', `translate(${CONFIG.CHART_MARGIN.left},0)`)
+                    .call(d3.axisLeft(this.yScale));
+
+                // Axis labels
+                this.svg.append('text')
+                    .attr('class', 'x-label')
+                    .attr('x', CONFIG.CHART_WIDTH / 2)
+                    .attr('y', CONFIG.CHART_HEIGHT - 10)
+                    .attr('text-anchor', 'middle')
+                    .style('font-size', '14px')
+                    .text(this.data.metrics.metric1.name);
+
+                this.svg.append('text')
+                    .attr('class', 'y-label')
+                    .attr('transform', 'rotate(-90)')
+                    .attr('x', -CONFIG.CHART_HEIGHT / 2)
+                    .attr('y', 20)
+                    .attr('text-anchor', 'middle')
+                    .style('font-size', '14px')
+                    .text(this.data.metrics.metric2.name);
+            },
+
+            /**
+             * Render bubbles for a specific time period
+             */
+            renderBubbles(timePeriod) {
+                const data = this.data.dataByTime[timePeriod];
+
+                // D3 data join
+                const bubbles = this.svg.selectAll('circle.bubble')
+                    .data(data, d => d.entity); // Key function for object constancy
+
+                // Enter new bubbles
+                bubbles.enter()
+                    .append('circle')
+                    .attr('class', 'bubble')
+                    .attr('cx', d => this.xScale(d.x))
+                    .attr('cy', d => this.yScale(d.y))
+                    .attr('r', 0)
+                    .attr('fill', d => this.colorScale(d.color))
+                    .attr('opacity', 0.7)
+                    .attr('stroke', '#333')
+                    .attr('stroke-width', 1)
+                    .merge(bubbles)
+                    .transition()
+                    .duration(CONFIG.TRANSITION_DURATION)
+                    .ease(d3.easeCubicInOut) // Smooth acceleration and deceleration
+                    .attr('cx', d => this.xScale(d.x))
+                    .attr('cy', d => this.yScale(d.y))
+                    .attr('r', d => this.sizeScale(d.size))
+                    .attr('fill', d => this.colorScale(d.color));
+
+                // Remove old bubbles
+                bubbles.exit()
+                    .transition()
+                    .duration(CONFIG.TRANSITION_DURATION)
+                    .ease(d3.easeCubicInOut)
+                    .attr('r', 0)
+                    .remove();
+
+                // Add/update labels
+                const labels = this.svg.selectAll('text.bubble-label')
+                    .data(data, d => d.entity);
+
+                labels.enter()
+                    .append('text')
+                    .attr('class', 'bubble-label')
+                    .attr('x', d => this.xScale(d.x))
+                    .attr('y', d => this.yScale(d.y))
+                    .attr('text-anchor', 'middle')
+                    .attr('dy', '0.3em')
+                    .attr('font-size', '12px')
+                    .attr('font-weight', 'bold')
+                    .attr('fill', '#333')
+                    .attr('pointer-events', 'none')
+                    .text(d => d.entity)
+                    .merge(labels)
+                    .transition()
+                    .duration(CONFIG.TRANSITION_DURATION)
+                    .ease(d3.easeCubicInOut) // Smooth acceleration and deceleration
+                    .attr('x', d => this.xScale(d.x))
+                    .attr('y', d => this.yScale(d.y));
+
+                labels.exit().remove();
+            },
+
+            /**
+             * Transition to a specific time period
+             */
+            transitionTo(timePeriod) {
+                this.renderBubbles(timePeriod);
+            },
+
+            /**
+             * Get color scale domain for legend
+             */
+            getColorDomain() {
+                return this.colorScale.domain();
+            }
+        };
+
+        // ===== MODULE: AnimationController =====
+        const AnimationController = {
+            bubbleChart: null,
+            timePeriods: [],
+            currentIndex: 0,
+            isPlaying: false,
+
+            /**
+             * Initialize controller
+             */
+            init(bubbleChart, timePeriods) {
+                this.bubbleChart = bubbleChart;
+                this.timePeriods = timePeriods;
+                this.currentIndex = 0;
+            },
+
+            /**
+             * Start animation
+             */
+            play() {
+                if (this.isPlaying) return;
+
+                this.isPlaying = true;
+                this.animate();
+            },
+
+            /**
+             * Animation loop
+             */
+            animate() {
+                if (!this.isPlaying) return;
+
+                if (this.currentIndex >= this.timePeriods.length) {
+                    this.pause();
+                    return;
+                }
+
+                const currentTime = this.timePeriods[this.currentIndex];
+                this.bubbleChart.transitionTo(currentTime);
+                App.updateTimeLabel(currentTime);
+
+                this.currentIndex++;
+
+                // Wait for transition to complete + add brief pause between periods
+                setTimeout(() => {
+                    this.animate();
+                }, CONFIG.TRANSITION_DURATION + CONFIG.INTER_FRAME_DELAY);
+            },
+
+            /**
+             * Pause animation
+             */
+            pause() {
+                this.isPlaying = false;
+            },
+
+            /**
+             * Restart animation
+             */
+            restart() {
+                this.pause();
+                this.currentIndex = 0;
+                const firstTime = this.timePeriods[0];
+                this.bubbleChart.transitionTo(firstTime);
+                App.updateTimeLabel(firstTime);
+            }
+        };
+
+        // ===== MODULE: Legend =====
+        const Legend = {
+            /**
+             * Create legend content
+             */
+            create(data, bubbleChart) {
+                const legendContent = document.getElementById('legend-content');
+                legendContent.innerHTML = '';
+
+                // Axes Section
+                const axesSection = document.createElement('div');
+                axesSection.className = 'legend-section';
+                axesSection.innerHTML = `
+                    <h4>Axes</h4>
+                    <div class="legend-item">
+                        <strong>X-axis:</strong>&nbsp;${data.metrics.metric1.name}
+                    </div>
+                    <div class="legend-item">
+                        <strong>Y-axis:</strong>&nbsp;${data.metrics.metric2.name}
+                    </div>
+                `;
+                legendContent.appendChild(axesSection);
+
+                // Size Section
+                const sizeSection = document.createElement('div');
+                sizeSection.className = 'legend-section';
+                sizeSection.innerHTML = `
+                    <h4>Bubble Size</h4>
+                    <div class="legend-item">
+                        Represents: <strong>${data.metrics.metric3.name}</strong>
+                    </div>
+                `;
+                legendContent.appendChild(sizeSection);
+
+                // Color Section
+                const colorSection = document.createElement('div');
+                colorSection.className = 'legend-section';
+                colorSection.innerHTML = `<h4>Bubble Color</h4>`;
+
+                const colorItem = document.createElement('div');
+                colorItem.innerHTML = `
+                    <div class="legend-item">
+                        Represents: <strong>${data.metrics.metric4.name}</strong>
+                    </div>
+                `;
+
+                // Color gradient
+                const [maxColor, minColor] = bubbleChart.getColorDomain();
+                const gradientDiv = document.createElement('div');
+                gradientDiv.className = 'legend-gradient';
+                gradientDiv.style.background = 'linear-gradient(to right, rgb(215,48,39), rgb(253,219,199), rgb(69,117,180))';
+
+                const gradientLabels = document.createElement('div');
+                gradientLabels.className = 'legend-gradient-labels';
+                gradientLabels.innerHTML = `
+                    <span>Low (${minColor.toFixed(1)})</span>
+                    <span>High (${maxColor.toFixed(1)})</span>
+                `;
+
+                colorItem.appendChild(gradientDiv);
+                colorItem.appendChild(gradientLabels);
+                colorSection.appendChild(colorItem);
+                legendContent.appendChild(colorSection);
+
+                // Entities Section
+                const entitiesSection = document.createElement('div');
+                entitiesSection.className = 'legend-section';
+                entitiesSection.innerHTML = '<h4>Entities</h4>';
+
+                // Get first time period data for entity colors
+                const firstTimePeriod = data.timePeriods[0];
+                const firstTimeData = data.dataByTime[firstTimePeriod];
+
+                firstTimeData.forEach(item => {
+                    const entityItem = document.createElement('div');
+                    entityItem.className = 'legend-item';
+
+                    const colorBox = document.createElement('div');
+                    colorBox.className = 'legend-color-box';
+                    colorBox.style.backgroundColor = bubbleChart.colorScale(item.color);
+
+                    const entityLabel = document.createElement('span');
+                    entityLabel.textContent = item.entity;
+
+                    entityItem.appendChild(colorBox);
+                    entityItem.appendChild(entityLabel);
+                    entitiesSection.appendChild(entityItem);
+                });
+
+                legendContent.appendChild(entitiesSection);
+
+                // Show legend
+                document.getElementById('legend').style.display = 'block';
+            }
+        };
+
+        // ===== MODULE: Main App =====
+        const App = {
+            data: null,
+
+            /**
+             * Handle upload button click
+             */
+            handleUploadClick() {
+                document.getElementById('csv-file-input').click();
+            },
+
+            /**
+             * Handle file selection
+             */
+            async handleFileSelect(event) {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                try {
+                    // Show file info
+                    document.getElementById('file-info').textContent = `Loaded: ${file.name}`;
+                    this.hideError();
+
+                    // Read file
+                    const text = await file.text();
+
+                    // Parse CSV
+                    this.data = await CSVParser.parse(text);
+                    if (CONFIG.DEBUG) {
+                        console.log('Parsed data:', this.data);
+                    }
+
+                    // Initialize chart
+                    document.getElementById('chart-container').innerHTML = '';
+                    BubbleChart.init('chart-container', this.data);
+
+                    // Create legend
+                    Legend.create(this.data, BubbleChart);
+
+                    // Initialize animation controller
+                    AnimationController.init(BubbleChart, this.data.timePeriods);
+
+                    // Enable controls
+                    this.enableControls();
+
+                    // Update time label
+                    this.updateTimeLabel(this.data.timePeriods[0]);
+
+                    // Improve keyboard navigation: move focus to Play button
+                    document.getElementById('play-button').focus();
+
+                    // Announce to screen readers that chart is ready
+                    this.announceToScreenReader(
+                        `Chart loaded successfully with ${this.data.entities.length} entities ` +
+                        `and ${this.data.timePeriods.length} time periods. Press Play to start animation.`
+                    );
+
+                } catch (error) {
+                    this.showError(error.message);
+                    console.error('Error:', error);
+                }
+            },
+
+            /**
+             * Handle play button
+             */
+            handlePlay() {
+                AnimationController.play();
+                document.getElementById('play-button').disabled = true;
+                document.getElementById('pause-button').disabled = false;
+            },
+
+            /**
+             * Handle pause button
+             */
+            handlePause() {
+                AnimationController.pause();
+                document.getElementById('play-button').disabled = false;
+                document.getElementById('pause-button').disabled = true;
+            },
+
+            /**
+             * Handle restart button
+             */
+            handleRestart() {
+                AnimationController.restart();
+                document.getElementById('play-button').disabled = false;
+                document.getElementById('pause-button').disabled = true;
+            },
+
+            /**
+             * Enable control buttons
+             */
+            enableControls() {
+                document.getElementById('play-button').disabled = false;
+                document.getElementById('pause-button').disabled = true;
+                document.getElementById('restart-button').disabled = false;
+            },
+
+            /**
+             * Update time label and large watermark display
+             */
+            updateTimeLabel(time) {
+                document.getElementById('time-label').textContent = time;
+                document.getElementById('time-display-large').textContent = time;
+            },
+
+            /**
+             * Show error message
+             */
+            showError(message) {
+                const errorDiv = document.getElementById('error-message');
+                errorDiv.textContent = `Error: ${message}`;
+                errorDiv.style.display = 'block';
+            },
+
+            /**
+             * Hide error message
+             */
+            hideError() {
+                document.getElementById('error-message').style.display = 'none';
+            },
+
+            /**
+             * Announce message to screen readers
+             * Creates a temporary live region for accessibility
+             */
+            announceToScreenReader(message) {
+                const announcement = document.createElement('div');
+                announcement.setAttribute('role', 'status');
+                announcement.setAttribute('aria-live', 'polite');
+                announcement.setAttribute('aria-atomic', 'true');
+                announcement.style.position = 'absolute';
+                announcement.style.left = '-10000px';
+                announcement.style.width = '1px';
+                announcement.style.height = '1px';
+                announcement.style.overflow = 'hidden';
+                announcement.textContent = message;
+
+                document.body.appendChild(announcement);
+
+                // Remove announcement after screen reader has time to read it
+                setTimeout(() => {
+                    document.body.removeChild(announcement);
+                }, 3000);
+            }
+        };
+
+        // ===== INITIALIZATION =====
+        document.addEventListener('DOMContentLoaded', async () => {
+            // Attach file input handler
+            document.getElementById('csv-file-input').addEventListener('change', (e) => {
+                App.handleFileSelect(e);
+            });
+
+            // Load default Gapminder demo data automatically
+            if (CONFIG.LOAD_DEFAULT_DATA) {
+                try {
+                    // Parse default Gapminder data
+                    App.data = await CSVParser.parse(DEFAULT_GAPMINDER_DATA);
+
+                    // Update metric names for Gapminder data
+                    App.data.metrics = {
+                        metric1: { name: 'GDP per capita (PPP $)', unit: '' },
+                        metric2: { name: 'Life Expectancy (years)', unit: '' },
+                        metric3: { name: 'Population', unit: '' },
+                        metric4: { name: 'Development Index', unit: '' }
+                    };
+
+                    // Initialize chart
+                    BubbleChart.init('chart-container', App.data);
+                    Legend.create(App.data, BubbleChart);
+                    AnimationController.init(BubbleChart, App.data.timePeriods);
+
+                    // Enable controls and update UI
+                    App.enableControls();
+                    App.updateTimeLabel(App.data.timePeriods[0]);
+                    document.getElementById('file-info').textContent =
+                        'Demo: Gapminder World Development Data (1920-2020) - 8 countries, 100 years, 20 time periods';
+
+                    // Focus Play button and announce to screen readers
+                    document.getElementById('play-button').focus();
+                    App.announceToScreenReader(
+                        `Chart loaded successfully with ${App.data.entities.length} countries ` +
+                        `and ${App.data.timePeriods.length} time periods. Press Play to start animation.`
+                    );
+                } catch (error) {
+                    console.error('Failed to load default Gapminder data:', error);
+                    App.showError('Failed to load demo data: ' + error.message);
+                }
+            }
+
+            // Keyboard shortcuts
+            document.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    const playButton = document.getElementById('play-button');
+                    if (!playButton.disabled) {
+                        if (AnimationController.isPlaying) {
+                            App.handlePause();
+                        } else {
+                            App.handlePlay();
+                        }
+                    }
+                } else if (e.code === 'KeyR') {
+                    const restartButton = document.getElementById('restart-button');
+                    if (!restartButton.disabled) {
+                        App.handleRestart();
+                    }
+                }
+            });
+        });
+    </script>
+</body>
+</html>
